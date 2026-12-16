@@ -1,37 +1,69 @@
-import os, sqlite3, uuid
+import math
+import os
+import sqlite3
+import uuid
+from datetime import date
 from functools import wraps
-from flask import Flask, render_template, request, redirect, url_for, session, flash
-from werkzeug.security import generate_password_hash, check_password_hash
+
+from flask import (
+    Flask,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from PIL import Image, ImageStat
+from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
-from PIL import Image
+
 from model import predict_xray
-from report_generator import build_draft_report
+from xray_validator import VALIDATOR_PATH, validate_chest_xray
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, "static", "uploads")
 DB_PATH = os.path.join(BASE_DIR, "users.db")
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+REPORT_THRESHOLD = 0.50
+ALLOWED_FINDING_LABELS = {
+    "Atelectasis", "Cardiomegaly", "Consolidation", "Edema", "Effusion",
+    "Emphysema", "Fibrosis", "Hernia", "Infiltration", "Mass", "Nodule",
+    "Pleural_Thickening", "Pneumonia", "Pneumothorax",
+}
+INVALID_XRAY_MESSAGE = "Not a valid chest X-ray. Please upload a clear chest X-ray image."
+REPORT_DISCLAIMER = (
+    "AI-generated draft for educational demo only. Not for medical diagnosis. "
+    "Must be reviewed by a qualified radiologist."
+)
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-development-secret")
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
+
 def db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
+
 def init_db():
     with db() as conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL
-        )""")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL
+            )"""
+        )
+
 
 init_db()
+
 
 def login_required(fn):
     @wraps(fn)
@@ -39,14 +71,134 @@ def login_required(fn):
         if "user_id" not in session:
             return redirect(url_for("login"))
         return fn(*args, **kwargs)
+
     return wrapper
+
 
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
+
+def _passes_appearance_checks(image):
+    """Fallback filter for obvious paper, dark images, and colorful photos.
+
+    These simple image statistics cannot prove that the image depicts chest
+    anatomy; a trained chest-image validator is required for that assurance.
+    """
+    rgb = image.convert("RGB").resize((224, 224), Image.Resampling.BILINEAR)
+    pixels = list(rgb.getdata())
+    if not pixels:
+        return False
+
+    white_ratio = sum(
+        1 for red, green, blue in pixels
+        if red > 200 and green > 200 and blue > 200
+    ) / len(pixels)
+    if white_ratio > 0.40:
+        return False
+
+    saturation = ImageStat.Stat(rgb.convert("HSV").getchannel("S")).mean[0] / 255
+    if saturation > 0.20:
+        return False
+
+    brightness = ImageStat.Stat(rgb.convert("L")).mean[0]
+    return 60 <= brightness <= 210
+
+
+def is_valid_xray(image_path):
+    """Validate appearance, then use the trained anatomy validator if present."""
+    try:
+        with Image.open(image_path) as image:
+            if not _passes_appearance_checks(image):
+                return False
+    except Exception:
+        return False
+
+    if os.path.isfile(VALIDATOR_PATH):
+        accepted, _message = validate_chest_xray(image_path)
+        return bool(accepted)
+
+    # Without a trained validator, only the conservative appearance fallback
+    # is available; it is not a reliable detector of chest anatomy.
+    return True
+
+
+def _prediction_label(item):
+    label = item.get("name") or item.get("label") or item.get("class")
+    if not isinstance(label, str):
+        return None
+    # Normalize labels such as "Pleural Thickening" to the model label spelling.
+    label = label.strip().replace(" ", "_")
+    return label if label in ALLOWED_FINDING_LABELS else None
+
+
+def _prediction_score(item):
+    try:
+        score = float(item.get("score", item.get("probability", 0)))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(score) or not 0 <= score <= 1:
+        return None
+    return score
+
+
+def build_report(predictions):
+    """Build the same threshold-consistent object for HTML/PDF and JSON output."""
+    normalized = []
+    for item in predictions or []:
+        if not isinstance(item, dict):
+            continue
+        label = _prediction_label(item)
+        score = _prediction_score(item)
+        if label and score is not None:
+            normalized.append({"label": label, "score": score})
+
+    flagged = sorted(
+        (item for item in normalized if item["score"] >= REPORT_THRESHOLD),
+        key=lambda item: item["score"],
+        reverse=True,
+    )
+    top_scores = [
+        {
+            "label": item["label"],
+            "score": round(item["score"], 4),
+            "percentage": f"{item['score'] * 100:.1f}%",
+        }
+        for item in flagged[:3]
+    ]
+
+    if flagged:
+        findings = [
+            "Model suggests possible "
+            f"{item['label'].replace('_', ' ')} with {item['score'] * 100:.1f}% confidence. "
+            "Requires radiologist review."
+            for item in flagged
+        ]
+        impression = (
+            f"Potential {flagged[0]['label'].replace('_', ' ')} detected - "
+            "Recommend radiologist review. Not a confirmed diagnosis."
+        )
+    else:
+        findings = ["No finding crossed the 0.50 threshold."]
+        impression = "No significant abnormality detected by model - Normal study"
+
+    return {
+        "patient_study_info": {
+            "date": date.today().isoformat(),
+            "image_type": "Chest X-ray",
+        },
+        "top_model_scores": top_scores,
+        "potential_findings": [item["label"] for item in flagged],
+        "findings": findings,
+        "impression": impression,
+        "disclaimer": REPORT_DISCLAIMER,
+    }
+
+
 @app.route("/")
 def home():
     return redirect(url_for("dashboard") if "user_id" in session else url_for("login"))
+
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -61,7 +213,7 @@ def register():
             with db() as conn:
                 cur = conn.execute(
                     "INSERT INTO users(name,email,password_hash) VALUES(?,?,?)",
-                    (name, email, generate_password_hash(password))
+                    (name, email, generate_password_hash(password)),
                 )
                 session["user_id"] = cur.lastrowid
                 session["user_name"] = name
@@ -69,6 +221,7 @@ def register():
         except sqlite3.IntegrityError:
             flash("This email is already registered.")
     return render_template("register.html")
+
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -84,15 +237,18 @@ def login():
         flash("Invalid email or password.")
     return render_template("login.html")
 
+
 @app.route("/logout")
 def logout():
     session.clear()
     return redirect(url_for("login"))
 
+
 @app.route("/dashboard")
 @login_required
 def dashboard():
     return render_template("dashboard.html", user_name=session.get("user_name"))
+
 
 @app.route("/analyze", methods=["GET", "POST"])
 @login_required
@@ -100,57 +256,41 @@ def analyze():
     if request.method == "GET":
         return redirect(url_for("dashboard"))
 
-    file = request.files.get("xray")
-    if not file or file.filename == "":
-        flash("Please choose a chest X-ray image.")
-        return redirect(url_for("dashboard"))
-    if not allowed_file(file.filename):
-        flash("Only PNG, JPG, JPEG and WebP images are accepted.")
-        return redirect(url_for("dashboard"))
+    uploaded = request.files.get("xray")
+    if not uploaded or not uploaded.filename:
+        return jsonify({"error": "Please choose a chest X-ray image."}), 400
+    if not allowed_file(uploaded.filename):
+        return jsonify({"error": "Only PNG, JPG, JPEG and WebP images are accepted."}), 400
 
-    filename = secure_filename(file.filename)
+    filename = secure_filename(uploaded.filename)
     unique_name = f"{uuid.uuid4().hex}_{filename}"
-    path = os.path.join(app.config["UPLOAD_FOLDER"], unique_name)
-    file.save(path)
+    image_path = os.path.join(app.config["UPLOAD_FOLDER"], unique_name)
+    uploaded.save(image_path)
 
-    try:
-        with Image.open(path) as im:
-            im.verify()
-    except Exception:
-        os.remove(path)
-        flash("The uploaded file is not a valid image.")
-        return redirect(url_for("dashboard"))
+    # Validation must complete before calling the disease model or making a report.
+    if not is_valid_xray(image_path):
+        os.remove(image_path)
+        return jsonify({"error": INVALID_XRAY_MESSAGE}), 400
 
-   # Reject colorful non X-ray photos
-    try:
-        with Image.open(path) as im:
-            rgb = im.convert("RGB").resize((100, 100))
-            pixels = list(rgb.getdata())
-            colorful = sum(1 for r, g, b in pixels if abs(r - g) > 20 or abs(g - b) > 20 or abs(r - b) > 20) / len(pixels)
-            gray_pixels = list(rgb.convert("L").getdata())
-            dark_ratio = sum(1 for p in gray_pixels if p < 80) / len(gray_pixels)
-            mean_brightness = sum(gray_pixels) / len(gray_pixels)
-            if dark_ratio < 0.05 or mean_brightness > 200:
-                os.remove(path)
-                flash("Please upload a valid chest X-ray image. This looks like a document / paper photo.")
-                return redirect(url_for("dashboard")) 
-            if colorful > 0.20:    
-                os.remove(path)
-                flash("Please upload a valid chest X-ray image. Color photos are not accepted.")
-                return redirect(url_for("dashboard"))
-    except Exception:
-        pass
-    result = predict_xray(path, threshold=0.20)
-    report = build_draft_report(result["predictions"], result["model_loaded"])
+    result = predict_xray(image_path, threshold=REPORT_THRESHOLD)
+    if not result.get("model_loaded"):
+        os.remove(image_path)
+        return jsonify({"error": result.get("warning", "The X-ray model could not analyze this image.")}), 503
+
+    report = build_report(result.get("predictions", []))
+    if request.args.get("format", "").lower() == "json" or request.accept_mimetypes.best == "application/json":
+        return jsonify(report)
 
     return render_template(
         "report.html",
         image_url=url_for("static", filename=f"uploads/{unique_name}"),
-        predictions=result["predictions"],
         report=report,
-        model_loaded=result["model_loaded"],
-        warning=result["warning"]
+        predictions=report["top_model_scores"],
+        findings=report["findings"],
+        model_loaded=True,
+        warning=result.get("warning"),
     )
+
 
 if __name__ == "__main__":
     app.run(debug=True)

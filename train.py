@@ -17,8 +17,9 @@ import pandas as pd
 from PIL import Image
 import torch
 import torch.nn as nn
-from torch.utils.data import Dataset, DataLoader, random_split
+from torch.utils.data import Dataset, DataLoader, Subset
 from torchvision import models, transforms
+from sklearn.model_selection import GroupShuffleSplit
 from model import CLASSES, make_model, DEVICE, TRAINED_MODEL_PATH
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -48,7 +49,7 @@ class NIHChestDataset(Dataset):
         row = self.df.iloc[index]
         image_path = os.path.join(IMAGE_DIR, str(row["Image Index"]))
         image = Image.open(image_path).convert("RGB")
-        labels = set(str(row["Finding Labels"]).split("|"))
+        labels = {label.replace("_", " ") for label in str(row["Finding Labels"]).split("|")}
         target = torch.tensor([1.0 if c in labels else 0.0 for c in CLASSES])
         return self.transform(image), target
 
@@ -67,10 +68,12 @@ def main():
         )
 
     dataset = NIHChestDataset(csv_path, args.limit)
-    val_size = max(1, int(0.15 * len(dataset)))
-    train_size = len(dataset) - val_size
-    train_ds, val_ds = random_split(dataset, [train_size, val_size],
-                                    generator=torch.Generator().manual_seed(42))
+    patient_ids = dataset.df["Image Index"].astype(str).map(lambda name: name.split("_")[0])
+    splitter = GroupShuffleSplit(n_splits=1, test_size=0.15, random_state=42)
+    train_indices, val_indices = next(
+        splitter.split(range(len(dataset)), groups=patient_ids)
+    )
+    train_ds, val_ds = Subset(dataset, train_indices), Subset(dataset, val_indices)
     train_loader = DataLoader(train_ds, batch_size=args.batch_size,
                               shuffle=True, num_workers=0)
     val_loader = DataLoader(val_ds, batch_size=args.batch_size,
