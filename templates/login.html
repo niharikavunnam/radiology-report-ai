@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Login | Radiology AI</title><link rel="stylesheet" href="{{ url_for('static',filename='css/style.css') }}"></head>
+<body class="auth-bg"><main class="auth-card"><div class="logo">RAD<span>AI</span></div><h1>Welcome back</h1><p class="muted">Sign in to your radiology report workspace.</p>
+{% with messages=get_flashed_messages() %}{% for m in messages %}<div class="notice">{{m}}</div>{% endfor %}{% endwith %}
+<form method="post"><label>Email</label><input type="email" name="email" required><label>Password</label><input type="password" name="password" required><button class="primary full">Login</button></form><p class="small">New here? <a href="{{url_for('register')}}">Create an account</a></p></main></body></html>
