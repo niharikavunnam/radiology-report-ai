@@ -25,7 +25,8 @@ def build_draft_report(predictions, model_loaded):
             "disclaimer": DISCLAIMER,
         }
 
-    top = predictions[0]
+    filtered = [p for p in predictions if _get_name(p) != 'No Finding']
+    top = filtered[0] if filtered else predictions[0]
     top_name = _get_name(top)
     top_score = _get_score(top)
     findings = [
@@ -35,7 +36,7 @@ def build_draft_report(predictions, model_loaded):
     if len(predictions) > 1:
         secondary = ", ".join(
             f"{_get_name(item)} ({_get_score(item) * 100:.1f}%)"
-            for item in predictions[1:]
+            for item in filtered[1:]
         )
         findings.append(f"Other top model scores: {secondary}.")
 
