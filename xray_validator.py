@@ -1,5 +1,6 @@
 from PIL import Image
 import numpy as np
+VALIDATOR_PATH = None
 
 def validate_chest_xray(image_path, threshold=0.50):
     try:
