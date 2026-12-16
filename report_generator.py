@@ -41,7 +41,10 @@ def build_draft_report(predictions, model_loaded):
         findings.append(f"Other top model scores: {secondary}.")
 
     if top_score < 0.25:
-        impression = "No significant abnormality detected - Normal study"
+        impression = (
+            "No finding score exceeded 25%. This model output does not rule out an abnormality; "
+            "review the image independently."
+        )
     else:
         impression = (
             f"Highest model score: {top_name} ({top_score * 100:.1f}%). "

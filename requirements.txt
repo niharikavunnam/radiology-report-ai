@@ -3,5 +3,4 @@ Werkzeug
 Pillow
 numpy
 gunicorn
-torch
-torchvision
+
