@@ -21,7 +21,7 @@ img{width:100%;max-height:420px;object-fit:contain;border-radius:8px;background:
 {% if warning %}<div><p>⚠️ {{ warning }}</p></div>{% endif %}
 {% if not model_loaded %}<p>Model is not loaded; predictions are unavailable.</p>{% endif %}
 
-<h3>Top 3 model scores</h3>
+<h3>Top  model scores</h3>
 {% for item in predictions if (item.name or item.label) != 'No Finding' %}  
 <div class="score-row">
 <div><span class="score-left">{{ item.name or item.label }}</span><br>
