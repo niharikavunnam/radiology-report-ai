@@ -121,6 +121,18 @@ def analyze():
         flash("The uploaded file is not a valid image.")
         return redirect(url_for("dashboard"))
 
+   # Reject colorful non X-ray photos
+    try:
+        with Image.open(path) as im:
+            rgb = im.convert("RGB").resize((100, 100))
+            pixels = list(rgb.getdata())
+            diff = sum(abs(r - g) + abs(g - b) + abs(r - b) for r, g, b in pixels) / len(pixels) / 3
+            if diff > 12:
+                os.remove(path)
+                flash("Please upload a valid chest X-ray image. Color photos are not accepted.")
+                return redirect(url_for("dashboard"))
+    except Exception:
+        pass
     result = predict_xray(path, threshold=0.20)
     report = build_draft_report(result["predictions"], result["model_loaded"])
 
