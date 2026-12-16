@@ -114,14 +114,8 @@ def is_valid_xray(image_path):
     except Exception:
         return False
 
-    if os.path.isfile(VALIDATOR_PATH):
-        accepted, _message = validate_chest_xray(image_path)
-        return bool(accepted)
-
-    # Without a trained validator, only the conservative appearance fallback
-    # is available; it is not a reliable detector of chest anatomy.
-    return True
-
+    accepted, _score, _message = validate_chest_xray(image_path)
+    return bool(accepted)
 
 def _prediction_label(item):
     label = item.get("name") or item.get("label") or item.get("class")
