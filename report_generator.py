@@ -1,5 +1,20 @@
 DISCLAIMER = "AI-generated draft for educational demo only, not for medical diagnosis"
 
+def _get_name(item):
+    return item.get("name") or item.get("label") or item.get("class") or item.get("finding") or "Unknown"
+
+def _get_score(item):
+    s = item.get("score")
+    if s is None:
+        s = item.get("probability")
+    if s is None:
+        s = item.get("confidence")
+    if s is None:
+        s = 0
+    try:
+        return float(s)
+    except:
+        return 0
 
 def build_draft_report(predictions, model_loaded):
     """Build a non-diagnostic report using only model score outputs."""
@@ -11,23 +26,28 @@ def build_draft_report(predictions, model_loaded):
         }
 
     top = predictions[0]
+    top_name = _get_name(top)
+    top_score = _get_score(top)
     findings = [
-        f"Highest model score: {top['name']} ({top['score'] * 100:.1f}%).",
+        f"Highest model score: {top_name} ({top_score * 100:.1f}%).",
         "The score is a model output and is not a confirmed radiographic finding.",
     ]
     if len(predictions) > 1:
         secondary = ", ".join(
-            f"{item['name']} ({item['score'] * 100:.1f}%)"
+            f"{_get_name(item)} ({_get_score(item) * 100:.1f}%)"
             for item in predictions[1:]
         )
         findings.append(f"Other top model scores: {secondary}.")
 
-    if top["score"] < 0.25:
+    if top_score < 0.25:
         impression = "No significant abnormality detected - Normal study"
     else:
         impression = (
-            f"Highest model score: {top['name']} ({top['score'] * 100:.1f}%). "
+            f"Highest model score: {top_name} ({top_score * 100:.1f}%). "
             "Requires independent review of the original image."
         )
-
-    return {"findings": findings, "impression": impression, "disclaimer": DISCLAIMER}
+    return {
+        "findings": findings,
+        "impression": impression,
+        "disclaimer": DISCLAIMER,
+    }
