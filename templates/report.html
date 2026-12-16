@@ -1,8 +1,42 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Analysis Report | Radiology AI</title><link rel="stylesheet" href="{{ url_for('static',filename='css/style.css') }}"></head>
-<body><nav class="nav"><div class="logo">RAD<span>AI</span></div><a class="navlink" href="{{url_for('dashboard')}}">New analysis</a></nav><main class="container">
-<section class="welcome"><div><p class="eyebrow">ANALYSIS RESULT</p><h1>Chest X-ray draft report</h1><p class="muted">Educational model output. Not a clinical interpretation.</p></div><button class="secondary" type="button" onclick="window.print()">Print / Save PDF</button></section>
-<div class="report-layout"><section class="panel image-panel"><h2>Uploaded X-ray</h2><img class="xray" src="{{image_url}}" alt="Uploaded X-ray image"></section>
-<div class="report-column">{% if warning %}<div class="notice">{{warning}}</div>{% endif %}
-<section class="panel"><h2>Top 3 model scores</h2>{% if model_loaded and predictions %}<ul class="finding-list">{% for item in predictions %}<li><span>{{item.name}}{% if item.above_threshold %}<small class="threshold-tag">≥20% threshold</small>{% endif %}</span><strong>{{(item.score*100)|round(1)}}%</strong></li>{% endfor %}</ul><p class="small muted">Scores are model outputs, not confirmed disease probabilities. Marked entries meet the 20% display threshold.</p>{% else %}<p class="muted">The trained classifier could not analyze this image. No scores are being fabricated.</p>{% endif %}</section>
-<section class="panel report"><h2>Draft report</h2><h3>Findings</h3><ul class="report-bullets">{% for item in report.findings %}<li>{{item}}</li>{% endfor %}</ul><h3>Impression</h3><p>{{report.impression}}</p><p class="disclaimer">{{report.disclaimer}}</p></section></div></div>
-<a class="secondary inline-btn" href="{{url_for('dashboard')}}">Analyze another image</a></main></body></html>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Analysis Report | Radiology AI</title>
+<style>
+body{font-family:Arial,sans-serif;background:#f4f6f8;margin:0;padding:20px}
+.container{max-width:900px;margin:auto;background:#fff;border-radius:12px;padding:24px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+.top{display:flex;justify-content:space-between;align-items:center}
+.btn{background:#1a73e8;color:#fff;border:0;padding:10px 18px;border-radius:20px;cursor:pointer;font-size:15px}
+.badge{background:#e8f5e9;color:#2e7d32;padding:4px 10px;border-radius:20px;font-size:12px;font-weight:bold}
+.score-row{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-bottom:1px solid #eee}
+.score-left{font-size:18px;font-weight:bold}
+.score-right{font-size:18px;font-weight:bold}
+.muted{color:#666;font-size:14px}
+img{width:100%;max-height:420px;object-fit:contain;border-radius:8px;background:#000}
+@media print{.no-print{display:none}}
+</style></head>
+<body><div class="container">
+<div class="top no-print"><a href="{{ url_for('dashboard') }}">← New analysis</a><button class="btn" onclick="window.print()">🖨️ Print / Save as PDF</button></div>
+<h2>Analysis Result</h2>
+<p class="muted">Chest X-ray draft report • Educational model output. Not a clinical interpretation.</p>
+{% if image_url %}<img src="{{ image_url }}" alt="Uploaded X-ray image">{% endif %}
+{% if warning %}<div><p>⚠️ {{ warning }}</p></div>{% endif %}
+{% if not model_loaded %}<p>Model is not loaded; predictions are unavailable.</p>{% endif %}
+
+<h3>Top 3 model scores</h3>
+{% for item in predictions[:3] %}
+<div class="score-row">
+<div><span class="score-left">{{ item.name or item.label }}</span><br>
+{% if item.score >= 0.20 %}<span class="badge">≥20% threshold</span>{% endif %}
+</div>
+<div class="score-right">{{ "%.1f"|format(item.score * 100) }}%</div>
+</div>
+{% endfor %}
+<p class="muted">Scores at or above 20% are flagged as potential findings for review.</p>
+
+<h3>Draft report</h3>
+<h4>Findings</h4>
+<ul>{% for item in report.findings %}<li>{{ item }}</li>{% endfor %}</ul>
+<h4>Impression</h4>
+<p>{{ report.impression }}</p>
+<p class="muted">{{ report.disclaimer }}</p>
+<div class="no-print"><a href="{{ url_for('dashboard') }}">Analyze another image</a></div>
+</div></body></html>
