@@ -126,8 +126,15 @@ def analyze():
         with Image.open(path) as im:
             rgb = im.convert("RGB").resize((100, 100))
             pixels = list(rgb.getdata())
-            diff = sum(abs(r - g) + abs(g - b) + abs(r - b) for r, g, b in pixels) / len(pixels) / 3
-            if diff > 12:
+            colorful = sum(1 for r, g, b in pixels if abs(r - g) > 20 or abs(g - b) > 20 or abs(r - b) > 20) / len(pixels)
+            gray_pixels = list(rgb.convert("L").getdata())
+            dark_ratio = sum(1 for p in gray_pixels if p < 80) / len(gray_pixels)
+            mean_brightness = sum(gray_pixels) / len(gray_pixels)
+            if dark_ratio < 0.05 or mean_brightness > 200:
+                os.remove(path)
+                flash("Please upload a valid chest X-ray image. This looks like a document / paper photo.")
+                return redirect(url_for("dashboard")) 
+            if colorful > 0.20:    
                 os.remove(path)
                 flash("Please upload a valid chest X-ray image. Color photos are not accepted.")
                 return redirect(url_for("dashboard"))
